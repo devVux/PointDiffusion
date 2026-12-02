@@ -1,0 +1,3 @@
+defaults:
+  - backbone: dense_net
+  - head: linear

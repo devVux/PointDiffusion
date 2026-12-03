@@ -6,14 +6,14 @@ defaults:
   - hydra: default
   - extras: default
   - paths: default
+  - data: modelnet10
   - logger: null
   - callbacks: default
   - trainer: default
-  - data: mnist
   - task: classification
+  - model: modelnet10
   - optimizer: sgd
   - scheduler: linear
-  - model: mnist
   - _self_
 
   # experiment configs allow for version control of specific hyperparameters

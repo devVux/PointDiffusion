@@ -4,7 +4,7 @@
 # python train.py experiment=example
 
 defaults:
-  - override /model/backbone: cnn
+  - override /model/backbone: dense_net
   - override /model/head: linear
 
 # all parameters below will be merged with parameters from default configurations set above
@@ -21,19 +21,13 @@ trainer:
 
 model:
   backbone:
-    in_channels: ${data.channels}
-    out_channels: 64
+    in_features: ${data.num_points}
+    out_features: 64
   head:
-    in_features: 3136
-    out_features: ${data.num_classes}
+    in_features: ${model.backbone.out_features}
+    out_features: 10
 
 
 data:
   batch_size: 64
 
-logger:
-  wandb:
-    tags: ${tags}
-    group: "mnist"
-  aim:
-    experiment: "mnist"

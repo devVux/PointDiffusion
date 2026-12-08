@@ -1,14 +1,17 @@
-from omegaconf import OmegaConf
-from typing import Any, Dict, List, Optional, Tuple
 
 import hydra
 import lightning as L
 from lightning import Callback, LightningDataModule, LightningModule, Trainer
 from lightning.pytorch.loggers import Logger
-from omegaconf import DictConfig
+from omegaconf import OmegaConf, DictConfig
+from typing import Any, Dict, List, Optional, Tuple
 
 import rootutils
-rootutils.setup_root(__file__, indicator=".project-root", pythonpath=True)
+rootutils.setup_root(__file__, indicator=".project-root", pythonpath=True)  # noqa
+
+from src.modules.tasks import NoiseInjector
+from src.utils.model_factory import instantiate_task
+from src.data.mnist_datamodule import MNISTDataModule
 
 # ------------------------------------------------------------------------------------ #
 # the setup_root above is equivalent to:
@@ -36,17 +39,6 @@ from src.utils import (
     log_hyperparameters,
     task_wrapper,
 )   # noqa
-from src.utils.model_factory import instantiate_task
-
-
-OmegaConf.register_new_resolver(
-    "oneOf",
-    lambda node, *keys: next(node[k] for k in keys if k in node),
-)
-OmegaConf.register_new_resolver("eval", eval)
-
-# from src.models.components.simple_dense_net import SimpleDenseNet
-# torch.serialization.add_safe_globals([SimpleDenseNet])
 
 log = RankedLogger(__name__, rank_zero_only=True)
 

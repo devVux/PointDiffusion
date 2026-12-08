@@ -1,0 +1,19 @@
+
+encoder:
+  _target_: src.modules.backbones.dense_net.DenseNet
+
+  in_features: 784
+  out_features: 784
+
+  time_dim: 64
+  steps: ${task.injector.noise_steps}
+
+decoder:
+  _target_: src.modules.backbones.dense_net.DenseNet
+
+  in_features: 784
+  out_features: 784
+
+  time_dim: 64
+  steps: ${task.injector.noise_steps}
+

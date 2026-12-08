@@ -1,23 +1,28 @@
 """Shared Hydra construction for the configured model and task."""
 
+from functools import partial
 from typing import cast
 
 import hydra
 from lightning import LightningModule
 from omegaconf import DictConfig, OmegaConf
 from torch import nn
+import torch
+from torch import math
+
+
+def time_embedding(time_dim, t):
+    half = time_dim // 2
+    freqs = torch.exp(-math.log(10000) *
+                      torch.arange(half, device=t.device) / half)
+    args = t.float()[:, None] * freqs[None]
+    return torch.cat([args.sin(), args.cos()], dim=1)
 
 
 def instantiate_task(cfg: DictConfig) -> LightningModule:
-    """Build the configured backbone, head, optimizer/scheduler factories, and task.
 
-    Backbones accept a batched input and return a batch of feature vectors. Heads
-    accept those feature vectors and return task outputs (for classification,
-    one logit per class).
-    """
-    backbone = hydra.utils.instantiate(cfg.model.backbone)
-    head = hydra.utils.instantiate(cfg.model.head)
-    net = nn.Sequential(backbone, head)
+    encoder = hydra.utils.instantiate(cfg.model.encoder)
+    decoder = hydra.utils.instantiate(cfg.model.decoder)
 
     optimizer_factory = hydra.utils.instantiate(cfg.optimizer)
 
@@ -34,7 +39,9 @@ def instantiate_task(cfg: DictConfig) -> LightningModule:
         LightningModule,
         hydra.utils.instantiate(
             cfg.task,
-            net=net,
+            embedder=partial(time_embedding, 64),
+            encoder=encoder,
+            decoder=decoder,
             optimizer_factory=optimizer_factory,
             scheduler_factory=scheduler_factory,
             scheduler_monitor=scheduler_monitor,

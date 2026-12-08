@@ -1,6 +1,0 @@
-_target_: src.modules.backbones.transformer.TransformerEncoder
-compile: false
-
-n: 6
-d: 3
-h: 1

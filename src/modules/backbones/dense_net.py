@@ -8,35 +8,42 @@ from src.modules.components.blocks import LinearBlock
 
 class DenseNet(nn.Module):
 
-    def __init__(
-        self,
-        in_features: int,
-        out_features: int,
-        hidden_features: Union[int, Sequence[int]] = 256,
-        compile: bool = False,
-    ) -> None:
+    def __init__(self, in_features, out_features, time_dim=64, steps=1000):
         super().__init__()
 
-        if isinstance(hidden_features, int):
-            hidden_features = [hidden_features]
-
-        features = [in_features, *hidden_features, out_features]
+        features = [in_features + time_dim] * 2
         self.model = nn.Sequential(
-            *[LinearBlock(i, o) for i, o in zip(features[:-1], features[1:])]
+            *[nn.Sequential(
+                nn.Linear(i, o),
+                nn.SiLU()
+            ) for i, o in zip(features[:-1], features[1:])],
+
+            nn.Linear(features[-1], out_features),
         )
 
-    def forward(self, x: Float[torch.Tensor, "batch *features"]) -> Float[torch.Tensor, "batch out_features"]:
-        if x.ndim < 2:
-            raise ValueError(
-                f"DenseNet expects a batch dimension and features, got shape {tuple(x.shape)}")
-        batch_size = x.size()[0]
-
-        x = x.view(batch_size, -1)
-
-        expected = self.model[0].net[0].in_features
-
-        if x.shape[1] != expected:
-            raise ValueError(
-                f"DenseNet expected {expected} input features per sample, got {x.shape[1]}")
-
+    def forward(self, x):
+        x = x.view(x.size(0), -1)
         return self.model(x)
+
+
+class DenseNetWithSkip(nn.Module):
+
+    def __init__(self, in_features, out_features, hidden_features=256, depth=3):
+        super().__init__()
+        self.proj_in = nn.Linear(in_features, hidden_features)
+        self.blocks = nn.ModuleList([
+            nn.Sequential(
+                nn.LayerNorm(hidden_features),
+                nn.Linear(hidden_features, hidden_features),
+                nn.SiLU(),
+                nn.Linear(hidden_features, hidden_features),
+            ) for _ in range(depth)
+        ])
+        self.proj_out = nn.Linear(hidden_features, out_features)
+
+    def forward(self, x):
+        x = x.view(x.size(0), -1)
+        x = self.proj_in(x)
+        for block in self.blocks:
+            x = x + block(x)
+        return self.proj_out(x)

@@ -57,6 +57,37 @@ def sample_surface(
     return pts / np.linalg.norm(pts, axis=1).max()
 
 
+def process_file(job):
+    path, num_points, seed = job
+    rng = np.random.default_rng(seed)
+    with open(path) as f:
+        header = f.readline().strip()
+        if header == "OFF":
+            n_verts, n_faces, _ = map(int, f.readline().split())
+        else:
+            n_verts, n_faces, _ = map(int, header[3:].split())
+        verts = np.array([f.readline().split()
+                         for _ in range(n_verts)], dtype=np.float64)
+        faces = []
+        for _ in range(n_faces):
+            parts = list(map(int, f.readline().split()))
+            k = parts[0]
+            for i in range(1, k - 1):
+                faces.append((parts[1], parts[1 + i], parts[2 + i]))
+    faces = np.array(faces, dtype=np.int64)
+
+    a, b, c = verts[faces[:, 0]], verts[faces[:, 1]], verts[faces[:, 2]]
+    areas = 0.5 * np.linalg.norm(np.cross(b - a, c - a), axis=1)
+    idx = rng.choice(len(faces), size=num_points, p=areas / areas.sum())
+    r1 = np.sqrt(rng.random((num_points, 1)))
+    r2 = rng.random((num_points, 1))
+    pts = (1 - r1) * a[idx] + r1 * (1 - r2) * b[idx] + r1 * r2 * c[idx]
+
+    pts -= pts.mean(axis=0)
+    pts /= np.linalg.norm(pts, axis=1).max()
+    return pts.astype(np.float32)
+
+
 class ModelNet10(Dataset):
 
     def __init__(
@@ -162,7 +193,7 @@ class ModelNet10DataModule(LightningDataModule):
             self.hparams.data_dir,
             train=True,
             num_points=self.hparams.num_points,
-            download=True,
+            download=True
         )
 
     def setup(self, stage: Optional[str] = None) -> None:
@@ -175,15 +206,20 @@ class ModelNet10DataModule(LightningDataModule):
 
         if not self.data_train and not self.data_val and not self.data_test:
             trainval = ModelNet10(
-                self.hparams.data_dir, train=True, num_points=self.hparams.num_points, download=True
+                self.hparams.data_dir, train=True, num_points=self.hparams.num_points
             )
-            self.data_test = ModelNet10(
-                self.hparams.data_dir, train=False, num_points=self.hparams.num_points, download=True
-            )
+
+            n = len(trainval)
+            s = sum(self.hparams.train_val_test_split[:2])
+            n_train = int(self.hparams.train_val_test_split[0] / s * n)
             self.data_train, self.data_val = random_split(
                 dataset=trainval,
-                lengths=self.hparams.train_val_split,
+                lengths=[n_train, n - n_train],
                 generator=torch.Generator().manual_seed(42),
+            )
+
+            self.data_test = ModelNet10(
+                self.hparams.data_dir, train=False, num_points=self.hparams.num_points
             )
 
     def train_dataloader(self) -> DataLoader[Any]:
@@ -224,4 +260,6 @@ class ModelNet10DataModule(LightningDataModule):
 
 
 if __name__ == "__main__":
-    _ = ModelNet10DataModule()
+    a = ModelNet10DataModule()
+    a.setup()
+    a.train_dataloader()

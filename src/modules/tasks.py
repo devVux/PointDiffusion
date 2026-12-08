@@ -1,4 +1,3 @@
-"""Task modules define losses and metrics; network construction lives in model_factory."""
 
 from typing import Any, Callable, Dict, Iterable, Optional, Tuple
 
@@ -7,6 +6,8 @@ from lightning import LightningModule
 from torchmetrics import MaxMetric, MeanMetric
 from torchmetrics.classification.accuracy import Accuracy
 from torchmetrics.regression import MeanAbsoluteError
+
+from src.modules.backbones.dense_net import DenseNetWithSkip
 
 OptimizerFactory = Callable[[Iterable[torch.Tensor]], torch.optim.Optimizer]
 SchedulerFactory = Callable[[torch.optim.Optimizer], Any]
@@ -17,7 +18,6 @@ class TaskModule(LightningModule):
 
     def __init__(
         self,
-        net: torch.nn.Module,
         optimizer_factory: OptimizerFactory,
         scheduler_factory: Optional[SchedulerFactory] = None,
         scheduler_monitor: Optional[str] = None,
@@ -25,13 +25,9 @@ class TaskModule(LightningModule):
     ) -> None:
         super().__init__()
         self.save_hyperparameters(logger=False)
-        self.net = net
         self.optimizer_factory = optimizer_factory
         self.scheduler_factory = scheduler_factory
         self.scheduler_monitor = scheduler_monitor
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.net(x)
 
     def setup(self, stage: str) -> None:
         if self.hparams.compile and stage == "fit":
@@ -54,137 +50,59 @@ class TaskModule(LightningModule):
         return {"optimizer": optimizer, "lr_scheduler": scheduler_config}
 
 
-class Classification(TaskModule):
-    """Multiclass classification with cross-entropy loss and accuracy metrics."""
+class NoiseInjector:
 
     def __init__(
         self,
-        net: torch.nn.Module,
-        optimizer_factory: OptimizerFactory,
-        num_classes: int,
-        scheduler_factory: Optional[SchedulerFactory] = None,
-        scheduler_monitor: Optional[str] = None,
-        compile: bool = False,
-    ) -> None:
-        super().__init__(
-            net,
-            optimizer_factory,
-            scheduler_factory,
-            scheduler_monitor,
-            compile,
-        )
+        noise_steps=1000,
+        beta_start=1e-4,
+        beta_end=0.02,
+    ):
+        self.beta = torch.linspace(beta_start, beta_end, noise_steps)
+        self.alpha = 1. - self.beta
+        self.alpha_hat = torch.cumprod(self.alpha, dim=0)
 
-        self.save_hyperparameters(logger=False)
+    @property
+    def steps(self):
+        return len(self.beta)
 
-        self.criterion = torch.nn.CrossEntropyLoss()
+    def apply(self, x, t):
+        shape = (-1,) + (1,) * (x.dim() - 1)
 
-        self.train_acc = Accuracy(task="multiclass", num_classes=num_classes)
-        self.val_acc = Accuracy(task="multiclass", num_classes=num_classes)
-        self.test_acc = Accuracy(task="multiclass", num_classes=num_classes)
+        sqrt_alpha_hat = torch.sqrt(self.alpha_hat[t]).view(shape)
+        sqrt_one_minus_alpha_hat = torch.sqrt(
+            1 - self.alpha_hat[t]).view(shape)
 
-        self.val_acc_best = MaxMetric()
+        eps = torch.randn_like(x)
 
-        self.train_loss = MeanMetric()
-        self.val_loss = MeanMetric()
-        self.test_loss = MeanMetric()
-
-    def model_step(
-        self, batch: Tuple[torch.Tensor, torch.Tensor]
-    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        x, y = batch
-
-        logits = self(x)
-
-        if logits.ndim != 2 or logits.shape[1] != self.hparams.num_classes:
-            raise ValueError(
-                f"Classification expected logits shaped (batch, {self.hparams.num_classes}), got {tuple(logits.shape)}"
-            )
-
-        if y.ndim != 1 or y.shape[0] != logits.shape[0]:
-            raise ValueError(
-                f"Classification expected one label per sample with shape ({logits.shape[0]},), got {tuple(y.shape)}"
-            )
-
-        if y.dtype != torch.long:
-            raise ValueError(
-                f"Classification labels must use torch.long, got {y.dtype}")
-
-        if torch.any((y < 0) | (y >= self.hparams.num_classes)):
-            raise ValueError(
-                f"Classification labels must be in [0, {self.hparams.num_classes - 1}]"
-            )
-
-        loss = self.criterion(logits, y)
-
-        return loss, logits.argmax(dim=1), y
-
-    def on_train_start(self) -> None:
-        self.val_loss.reset()
-        self.val_acc.reset()
-        self.val_acc_best.reset()
-
-    def training_step(self, batch: Tuple[torch.Tensor, torch.Tensor], batch_idx: int) -> torch.Tensor:
-        loss, preds, targets = self.model_step(batch)
-
-        self.train_loss(loss)
-        self.train_acc(preds, targets)
-
-        self.log("train/loss", self.train_loss,
-                 on_step=False, on_epoch=True, prog_bar=True)
-        self.log("train/acc", self.train_acc, on_step=False,
-                 on_epoch=True, prog_bar=True)
-
-        return loss
-
-    def validation_step(self, batch: Tuple[torch.Tensor, torch.Tensor], batch_idx: int) -> None:
-        loss, preds, targets = self.model_step(batch)
-
-        self.val_loss(loss)
-        self.val_acc(preds, targets)
-
-        self.log("val/loss", self.val_loss, on_step=False,
-                 on_epoch=True, prog_bar=True)
-        self.log("val/acc", self.val_acc, on_step=False,
-                 on_epoch=True, prog_bar=True)
-
-    def on_validation_epoch_end(self) -> None:
-        self.val_acc_best(self.val_acc.compute())
-        self.log("val/acc_best", self.val_acc_best.compute(),
-                 sync_dist=True, prog_bar=True)
-
-    def test_step(self, batch: Tuple[torch.Tensor, torch.Tensor], batch_idx: int) -> None:
-        loss, preds, targets = self.model_step(batch)
-
-        self.test_loss(loss)
-        self.test_acc(preds, targets)
-
-        self.log("test/loss", self.test_loss, on_step=False,
-                 on_epoch=True, prog_bar=True)
-        self.log("test/acc", self.test_acc, on_step=False,
-                 on_epoch=True, prog_bar=True)
+        return sqrt_alpha_hat * x + sqrt_one_minus_alpha_hat * eps, eps
 
 
-class Regression(TaskModule):
-    """Regression with mean-squared loss and mean-absolute-error metrics."""
+class Diffusion(TaskModule):
 
     def __init__(
         self,
-        net: torch.nn.Module,
+        injector: NoiseInjector,
+        embedder: Callable,
+        encoder: torch.nn.Module,
+        decoder: torch.nn.Module,
         optimizer_factory: OptimizerFactory,
-        num_outputs: int = 1,
         scheduler_factory: Optional[SchedulerFactory] = None,
         scheduler_monitor: Optional[str] = None,
-        compile: bool = False,
     ) -> None:
         super().__init__(
-            net,
             optimizer_factory,
             scheduler_factory,
             scheduler_monitor,
-            compile,
         )
 
-        self.save_hyperparameters(logger=False)
+        self.save_hyperparameters(logger=False, ignore=[
+                                  "embedder", "encoder", "decoder"])
+
+        self.injector = injector
+        self.embedder = embedder
+        self.encoder = DenseNetWithSkip(848, 784, hidden_features=1024)
+        self.decoder = DenseNetWithSkip(848, 784, hidden_features=1024)
 
         self.criterion = torch.nn.MSELoss()
 
@@ -192,54 +110,46 @@ class Regression(TaskModule):
         self.val_loss = MeanMetric()
         self.test_loss = MeanMetric()
 
-        self.train_mae = MeanAbsoluteError()
-        self.val_mae = MeanAbsoluteError()
-        self.test_mae = MeanAbsoluteError()
+    def forward(self, x, t):
+        x = x.view(x.size(0), -1)
+        t_emb = self.embedder(t)
+        z = self.encoder(torch.cat([x, t_emb], dim=1))
+        return self.decoder(torch.cat([z, t_emb], dim=1))
 
-    def model_step(
-        self, batch: Tuple[torch.Tensor, torch.Tensor]
-    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        x, targets = batch
+    def model_step(self, x):
+        B = x.shape[0]
 
-        predictions = self(x)
+        t = torch.randint(1, self.injector.steps, (B,), device=x.device)
+        x_t, noise = self.injector.apply(x, t)
+        noise_hat = self.forward(x_t, t).reshape_as(x)
 
-        if predictions.ndim != 2 or predictions.shape[1] != self.hparams.num_outputs:
-            raise ValueError(
-                f"Regression expected predictions shaped (batch, {self.hparams.num_outputs}), got {tuple(predictions.shape)}"
-            )
+        return self.criterion(noise_hat, noise)
 
-        if targets.ndim == 1 and self.hparams.num_outputs == 1:
-            targets = targets.unsqueeze(1)
+    def on_train_start(self) -> None:
+        self.val_loss.reset()
 
-        if targets.shape != predictions.shape:
-            raise ValueError(
-                f"Regression targets must match predictions ({tuple(predictions.shape)}), got {tuple(targets.shape)}"
-            )
+    def training_step(self, batch: Tuple[torch.Tensor, torch.Tensor]) -> torch.Tensor:
+        loss = self.model_step(batch[0])
 
-        if not targets.is_floating_point():
-            raise ValueError(
-                f"Regression targets must be floating point, got {targets.dtype}")
+        self.train_loss(loss)
 
-        return self.criterion(predictions, targets), predictions, targets
-
-    def _log_step(self, stage: str, batch: Tuple[torch.Tensor, torch.Tensor]) -> torch.Tensor:
-        loss, predictions, targets = self.model_step(batch)
-
-        getattr(self, f"{stage}_loss")(loss)
-        getattr(self, f"{stage}_mae")(predictions, targets)
-
-        self.log(f"{stage}/loss", getattr(self, f"{stage}_loss"),
-                 on_step=False, on_epoch=True, prog_bar=True)
-        self.log(f"{stage}/mae", getattr(self, f"{stage}_mae"),
+        self.log("train/loss", self.train_loss,
                  on_step=False, on_epoch=True, prog_bar=True)
 
         return loss
 
-    def training_step(self, batch: Tuple[torch.Tensor, torch.Tensor], batch_idx: int) -> torch.Tensor:
-        return self._log_step("train", batch)
+    def validation_step(self, batch: Tuple[torch.Tensor, torch.Tensor]) -> None:
+        loss = self.model_step(batch[0])
 
-    def validation_step(self, batch: Tuple[torch.Tensor, torch.Tensor], batch_idx: int) -> None:
-        self._log_step("val", batch)
+        self.val_loss(loss)
 
-    def test_step(self, batch: Tuple[torch.Tensor, torch.Tensor], batch_idx: int) -> None:
-        self._log_step("test", batch)
+        self.log("val/loss", self.val_loss, on_step=False,
+                 on_epoch=True, prog_bar=True)
+
+    def test_step(self, batch: Tuple[torch.Tensor, torch.Tensor]) -> None:
+        loss = self.model_step(batch[0])
+
+        self.test_loss(loss)
+
+        self.log("test/loss", self.test_loss, on_step=False,
+                 on_epoch=True, prog_bar=True)

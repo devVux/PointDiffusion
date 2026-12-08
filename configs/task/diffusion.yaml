@@ -1,0 +1,7 @@
+_target_: src.modules.tasks.Diffusion
+
+injector:
+  _target_: src.modules.tasks.NoiseInjector
+  noise_steps: 50
+  beta_start: 0.0001
+  beta_end: 0.02

@@ -6,12 +6,12 @@ defaults:
   - hydra: default
   - extras: default
   - paths: default
-  - data: modelnet10
+  - data: mnist
   - logger: null
   - callbacks: default
   - trainer: default
-  - task: classification
-  - model: modelnet10
+  - task: diffusion
+  - model: default
   - optimizer: sgd
   - scheduler: linear
   - _self_

@@ -3,9 +3,9 @@
 # to execute this experiment run:
 # python train.py experiment=example
 
-defaults:
-  - override /model/backbone: dense_net
-  - override /model/head: linear
+# defaults:
+  # - override /model/encoder: dense_net
+  # - override /model/decoder: den
 
 # all parameters below will be merged with parameters from default configurations set above
 # this allows you to overwrite only specified parameters
@@ -19,13 +19,6 @@ trainer:
   max_epochs: 10
   gradient_clip_val: 0.5
 
-model:
-  backbone:
-    in_features: ${data.num_points}
-    out_features: 64
-  head:
-    in_features: ${model.backbone.out_features}
-    out_features: 10
 
 
 data:
